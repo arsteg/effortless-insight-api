@@ -57,6 +57,7 @@ public static class ServiceExtensions
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<ISessionService, SessionService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IQrConfirmService, QrConfirmService>();
         services.AddScoped<IGeoLocationService, GeoLocationService>();
         services.AddSingleton<IPasswordStrengthService, PasswordStrengthService>();
 

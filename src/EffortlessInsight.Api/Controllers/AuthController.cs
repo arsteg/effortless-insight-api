@@ -19,6 +19,7 @@ public class AuthController : ControllerBase
     private readonly ISessionService _sessionService;
     private readonly IOrganizationManagementService _organizationService;
     private readonly IOtpService _otpService;
+    private readonly IQrConfirmService _qrConfirmService;
     private readonly ApplicationDbContext _dbContext;
     private readonly IFileStorageService _storage;
     private readonly IConfiguration _configuration;
@@ -29,6 +30,7 @@ public class AuthController : ControllerBase
         ISessionService sessionService,
         IOrganizationManagementService organizationService,
         IOtpService otpService,
+        IQrConfirmService qrConfirmService,
         ApplicationDbContext dbContext,
         IFileStorageService storage,
         IConfiguration configuration,
@@ -38,6 +40,7 @@ public class AuthController : ControllerBase
         _sessionService = sessionService;
         _organizationService = organizationService;
         _otpService = otpService;
+        _qrConfirmService = qrConfirmService;
         _dbContext = dbContext;
         _storage = storage;
         _configuration = configuration;
@@ -540,11 +543,28 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
+    /// Returns the mobile verification settings (which methods are enabled).
+    /// Used by the frontend to conditionally show SMS OTP and/or QR verification options.
+    /// </summary>
+    [HttpGet("signup/verification-settings")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.MobileVerificationSettingsResponse>), StatusCodes.Status200OK)]
+    public IActionResult GetVerificationSettings()
+    {
+        var smsOtpEnabled = _otpService.IsEnabled();
+        var qrEnabled = _qrConfirmService.IsEnabled();
+        var verificationRequired = _configuration.GetValue("MobileVerification:RequiredForSignup", true);
+
+        return Ok(new ApiResponse<DTOs.MobileVerificationSettingsResponse>(true,
+            new DTOs.MobileVerificationSettingsResponse(smsOtpEnabled, qrEnabled, verificationRequired)));
+    }
+
+    /// <summary>
     /// Request an OTP to verify a mobile number during signup.
     /// Rejects numbers that are already registered.
     /// </summary>
     [HttpPost("signup/otp/request")]
     [ProducesResponseType(typeof(ApiResponse<OtpResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status503ServiceUnavailable)]
@@ -552,6 +572,11 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (!_otpService.IsEnabled())
+            {
+                return BadRequest(new ApiErrorResponse(false, "SMS_OTP_DISABLED", "SMS OTP verification is not enabled"));
+            }
+
             var normalized = new string(request.Mobile.Where(char.IsDigit).ToArray());
             if (normalized.Length < 10)
             {
@@ -603,6 +628,11 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (!_otpService.IsEnabled())
+            {
+                return BadRequest(new ApiErrorResponse(false, "SMS_OTP_DISABLED", "SMS OTP verification is not enabled"));
+            }
+
             var valid = await _otpService.VerifyOtpAsync(request.Mobile, request.Otp, "signup");
             if (!valid)
             {
@@ -686,6 +716,164 @@ public class AuthController : ControllerBase
 
         await _dbContext.SaveChangesAsync();
     }
+
+    // =========================================================================
+    // QR Phone Confirmation (alternative to SMS OTP)
+    // =========================================================================
+
+    /// <summary>
+    /// Create a QR confirmation session for signup.
+    /// Returns a session_id for polling and a QR image to display.
+    /// </summary>
+    [HttpPost("signup/qr/create")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.QrSessionResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> CreateSignupQrSession( [FromBody] DTOs.QrSessionRequest request )
+    {
+        try
+        {
+            if (!_qrConfirmService.IsEnabled())
+            {
+                return BadRequest(new ApiErrorResponse(false, "QR_CONFIRMATION_DISABLED", "QR phone confirmation is not enabled"));
+            }
+
+            // Normalize and check if mobile is already registered
+            var normalizedMobile = NormalizeMobile(request.Mobile);
+            var existingUser = await _dbContext.Users
+                .FirstOrDefaultAsync(u => u.MobileNormalized == normalizedMobile);
+
+            if (existingUser != null)
+            {
+                // Return fake session to prevent account enumeration
+                return Ok(new ApiResponse<DTOs.QrSessionResponse>(true, new DTOs.QrSessionResponse(
+                    SessionId: Guid.NewGuid().ToString("N")[..16],
+                    QrUrl: $"https://app.effortlessinsight.in/confirm-phone?token={Guid.NewGuid():N}",
+                    QrImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+                    ExpiresIn: 120
+                )));
+            }
+
+            var ipAddress = GetClientIpAddress();
+            var result = await _qrConfirmService.CreateSessionAsync(request.Mobile, ipAddress);
+
+            return Ok(new ApiResponse<DTOs.QrSessionResponse>(true, new DTOs.QrSessionResponse(
+                result.SessionId, result.QrUrl, result.QrImage, result.ExpiresIn
+            )));
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("RATE_LIMIT_EXCEEDED"))
+        {
+            var retryAfter = ex.Message.Split(':').Length > 1 ? ex.Message.Split(':')[1] : "3600";
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new ApiErrorResponse(false, "RATE_LIMIT_EXCEEDED", $"Too many QR requests. Try again in {retryAfter} seconds."));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to create QR session");
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new ApiErrorResponse(false, "INTERNAL_ERROR", "An unexpected error occurred"));
+        }
+    }
+
+    /// <summary>
+    /// Poll the status of a QR confirmation session.
+    /// </summary>
+    [HttpGet("signup/qr/status/{sessionId}")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.QrStatusResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetQrSessionStatus( string sessionId )
+    {
+        var status = await _qrConfirmService.GetSessionStatusAsync(sessionId);
+        return Ok(new ApiResponse<DTOs.QrStatusResponse>(true, new DTOs.QrStatusResponse(
+            status.Status, status.ExpiresIn, status.ConfirmedAt
+        )));
+    }
+
+    /// <summary>
+    /// Get info about a QR confirmation token (for the mobile confirmation page).
+    /// </summary>
+    [HttpGet("signup/qr/info")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.QrConfirmInfoResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetQrConfirmInfo( [FromQuery] string token )
+    {
+        var info = await _qrConfirmService.GetConfirmInfoAsync(token);
+        if (info == null)
+        {
+            return NotFound(new ApiErrorResponse(false, "INVALID_TOKEN", "This confirmation link is invalid or has expired."));
+        }
+
+        return Ok(new ApiResponse<DTOs.QrConfirmInfoResponse>(true, new DTOs.QrConfirmInfoResponse(
+            info.MaskedMobile, info.ExpiresIn
+        )));
+    }
+
+    /// <summary>
+    /// Confirm a QR session from the mobile device.
+    /// </summary>
+    [HttpPost("signup/qr/confirm")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.QrConfirmResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status410Gone)]
+    public async Task<IActionResult> ConfirmQrSession( [FromBody] DTOs.QrConfirmRequest request )
+    {
+        try
+        {
+            var ipAddress = GetClientIpAddress();
+            var result = await _qrConfirmService.ConfirmAsync(request.Token, ipAddress);
+            return Ok(new ApiResponse<DTOs.QrConfirmResponse>(true, new DTOs.QrConfirmResponse(
+                result.Success, result.Message
+            )));
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "INVALID_TOKEN")
+        {
+            return BadRequest(new ApiErrorResponse(false, "INVALID_TOKEN", "This confirmation link is invalid."));
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "TOKEN_EXPIRED")
+        {
+            return StatusCode(StatusCodes.Status410Gone,
+                new ApiErrorResponse(false, "TOKEN_EXPIRED", "This confirmation link has expired."));
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "TOKEN_USED")
+        {
+            return BadRequest(new ApiErrorResponse(false, "TOKEN_USED", "This confirmation link has already been used."));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "QR confirmation failed");
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new ApiErrorResponse(false, "INTERNAL_ERROR", "An unexpected error occurred"));
+        }
+    }
+
+    /// <summary>
+    /// Get a verification token after successful QR confirmation.
+    /// </summary>
+    [HttpPost("signup/qr/token/{sessionId}")]
+    [ProducesResponseType(typeof(ApiResponse<DTOs.QrVerificationTokenResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetQrVerificationToken( string sessionId )
+    {
+        var token = await _qrConfirmService.IssueVerificationTokenAsync(sessionId);
+        if (token == null)
+        {
+            return BadRequest(new ApiErrorResponse(false, "NOT_CONFIRMED", "Session is not confirmed or has expired"));
+        }
+
+        return Ok(new ApiResponse<DTOs.QrVerificationTokenResponse>(true, new DTOs.QrVerificationTokenResponse(
+            token, ExpiresIn: 30 * 60
+        )));
+    }
+
+    private static string NormalizeMobile( string mobile )
+    {
+        var digits = new string(mobile.Where(char.IsDigit).ToArray());
+        return digits.Length >= 10 ? digits[^10..] : digits;
+    }
+
+    // =========================================================================
+    // Complete Signup (OAuth)
+    // =========================================================================
 
     /// <summary>
     /// Send the OTP that verifies the mobile number of a signed-in user who has none

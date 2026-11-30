@@ -115,6 +115,22 @@ public record OtpRequestRequest( [MaxLength(20)] string Mobile, [MaxLength(20)] 
 public record OtpResponse( string Message, string MaskedMobile, int ExpiresIn, int RetryAfter );
 public record OtpVerifyRequest( [MaxLength(20)] string Mobile, [MaxLength(10)] string Otp );
 
+// QR Phone Confirmation DTOs (alternative to SMS OTP)
+public record QrSessionRequest( [MaxLength(20)] string Mobile );
+public record QrSessionResponse( string SessionId, string QrUrl, string QrImage, int ExpiresIn );
+public record QrStatusResponse( string Status, int ExpiresIn, DateTime? ConfirmedAt = null );
+public record QrConfirmInfoResponse( string MaskedMobile, int ExpiresIn );
+public record QrConfirmRequest( [MaxLength(128)] string Token );
+public record QrConfirmResponse( bool Success, string Message );
+public record QrVerificationTokenResponse( string VerificationToken, int ExpiresIn );
+
+// Mobile Verification Settings DTO
+public record MobileVerificationSettingsResponse(
+    bool SmsOtpEnabled,
+    bool QrEnabled,
+    bool VerificationRequired
+);
+
 // Signup OTP verify carries whatever contact details the form already has, so
 // abandoned signups can be followed up from the admin portal (SignupAttempt).
 public record SignupOtpVerifyRequest(

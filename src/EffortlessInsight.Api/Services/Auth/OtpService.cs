@@ -6,6 +6,11 @@ namespace EffortlessInsight.Api.Services.Auth;
 
 public interface IOtpService
 {
+    /// <summary>
+    /// Returns whether SMS OTP verification is enabled via configuration.
+    /// </summary>
+    bool IsEnabled();
+
     Task<OtpResponse> RequestOtpAsync(string mobile, string purpose, string ipAddress);
     Task<bool> VerifyOtpAsync(string mobile, string otp, string purpose);
     Task InvalidateOtpAsync(string mobile, string purpose);
@@ -121,6 +126,11 @@ public class OtpService : IOtpService
         _expiryMinutes = _configuration.GetValue("Otp:ExpiryMinutes", 5);
         _maxAttempts = _configuration.GetValue("Otp:MaxAttempts", 3);
         _maxRequestsPerHour = _configuration.GetValue("Otp:MaxRequestsPerHour", 5);
+    }
+
+    public bool IsEnabled()
+    {
+        return _configuration.GetValue("SmsOtpVerification:Enabled", true);
     }
 
     public async Task<OtpResponse> RequestOtpAsync(string mobile, string purpose, string ipAddress)
