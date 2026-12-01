@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using FluentValidation;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace EffortlessInsight.Api.Middleware;
 
@@ -45,7 +43,6 @@ public class ExceptionHandlingMiddleware
         {
             case ValidationException validationException:
                 response.StatusCode = (int)HttpStatusCode.BadRequest;
-                errorResponse.Code = "VALIDATION_ERROR";
                 errorResponse.Message = "Validation failed";
                 errorResponse.Errors = validationException.Errors
                     .Select(e => new ErrorDetail { Field = e.PropertyName, Message = e.ErrorMessage })
@@ -54,48 +51,22 @@ public class ExceptionHandlingMiddleware
 
             case UnauthorizedAccessException:
                 response.StatusCode = (int)HttpStatusCode.Unauthorized;
-                errorResponse.Code = "UNAUTHORIZED";
                 errorResponse.Message = "Unauthorized";
                 break;
 
             case KeyNotFoundException:
                 response.StatusCode = (int)HttpStatusCode.NotFound;
-                errorResponse.Code = "NOT_FOUND";
                 errorResponse.Message = exception.Message;
                 break;
 
             case ArgumentException argumentException:
                 response.StatusCode = (int)HttpStatusCode.BadRequest;
-                errorResponse.Code = "INVALID_ARGUMENT";
                 errorResponse.Message = argumentException.Message;
-                break;
-
-            case DbUpdateException dbEx when dbEx.InnerException is PostgresException pg && pg.SqlState == "23505":
-                // Unique constraint violation - likely duplicate email or mobile
-                _logger.LogWarning(dbEx, "Unique constraint violation: {ConstraintName}", pg.ConstraintName);
-                response.StatusCode = (int)HttpStatusCode.Conflict;
-                var constraintName = pg.ConstraintName?.ToLowerInvariant() ?? "";
-                if (constraintName.Contains("email") || constraintName.Contains("username"))
-                {
-                    errorResponse.Code = "EMAIL_EXISTS";
-                    errorResponse.Message = "Email is already registered";
-                }
-                else if (constraintName.Contains("mobile"))
-                {
-                    errorResponse.Code = "MOBILE_EXISTS";
-                    errorResponse.Message = "Mobile number is already registered";
-                }
-                else
-                {
-                    errorResponse.Code = "DUPLICATE_RECORD";
-                    errorResponse.Message = "A record with these details already exists";
-                }
                 break;
 
             default:
                 _logger.LogError(exception, "Unhandled exception occurred: {Message}", exception.Message);
                 response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                errorResponse.Code = "INTERNAL_ERROR";
                 // In development, include the actual error message for debugging
                 if (_environment.IsDevelopment())
                 {
@@ -148,8 +119,6 @@ public class RequestLoggingMiddleware
 
 public class ErrorResponse
 {
-    public bool Success { get; set; } = false;
-    public string Code { get; set; } = "UNKNOWN_ERROR";
     public string Message { get; set; } = string.Empty;
     public string? TraceId { get; set; }
     public string? StackTrace { get; set; }

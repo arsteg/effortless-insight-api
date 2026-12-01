@@ -8,7 +8,6 @@ using EffortlessInsight.Api.Services.Organizations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace EffortlessInsight.Api.Controllers;
 
@@ -92,25 +91,6 @@ public class AuthController : ControllerBase
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new ApiErrorResponse(false, "EMAIL_SEND_FAILED", "We could not send the verification email. Your registration was not saved - please try again."));
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg && pg.SqlState == "23505")
-        {
-            // Handle unique constraint violations (race condition between check and insert)
-            _logger.LogWarning(ex, "Registration failed due to unique constraint violation for email: {Email}", request.Email);
-
-            // Check constraint name to provide specific error message
-            var constraintName = pg.ConstraintName?.ToLowerInvariant() ?? "";
-            if (constraintName.Contains("email") || constraintName.Contains("username"))
-            {
-                return Conflict(new ApiErrorResponse(false, "EMAIL_EXISTS", "Email is already registered"));
-            }
-            if (constraintName.Contains("mobile"))
-            {
-                return Conflict(new ApiErrorResponse(false, "MOBILE_EXISTS", "Mobile number is already registered"));
-            }
-
-            // Generic duplicate message if constraint name doesn't match known patterns
-            return Conflict(new ApiErrorResponse(false, "DUPLICATE_ACCOUNT", "An account with these details already exists"));
         }
         catch (Exception ex)
         {
