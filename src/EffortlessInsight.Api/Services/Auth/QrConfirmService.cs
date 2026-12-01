@@ -94,7 +94,7 @@ public class QrConfirmService : IQrConfirmService
         }
 
         var expirySeconds = _configuration.GetValue("QrPhoneConfirmation:ExpirySeconds", DefaultExpirySeconds);
-        var publicUrl = _configuration.GetValue<string>("PublicUrl") ?? "https://app.effortlessinsight.in";
+        var publicUrl = _configuration.GetValue<string>("PublicUrl") ?? "https://effortlessinsight.in";
 
         // Generate secure tokens
         var confirmToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

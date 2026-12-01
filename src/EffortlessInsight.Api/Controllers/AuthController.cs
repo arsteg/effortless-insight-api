@@ -749,7 +749,7 @@ public class AuthController : ControllerBase
                 // Return fake session to prevent account enumeration
                 return Ok(new ApiResponse<DTOs.QrSessionResponse>(true, new DTOs.QrSessionResponse(
                     SessionId: Guid.NewGuid().ToString("N")[..16],
-                    QrUrl: $"https://app.effortlessinsight.in/confirm-phone?token={Guid.NewGuid():N}",
+                    QrUrl: $"https://effortlessinsight.in/confirm-phone?token={Guid.NewGuid():N}",
                     QrImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
                     ExpiresIn: 120
                 )));
