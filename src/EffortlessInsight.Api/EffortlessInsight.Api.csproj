@@ -87,9 +87,4 @@
     <PackageReference Include="OneOf" Version="3.0.271" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- MCP endpoint for AI applications. A project on this computer until the package is on NuGet. -->
-    <ProjectReference Include="C:\Work\EffortlessMCP\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />
-  </ItemGroup>
-
 </Project>
