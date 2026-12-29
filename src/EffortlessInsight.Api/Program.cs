@@ -114,6 +114,8 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
     });
 builder.Services.AddEndpointsApiExplorer();
+// MCP endpoint at /mcp. Which API endpoints become tools is in appsettings.json, section "EffortlessMcp".
+builder.Services.AddEffortlessMcp();
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new() { Title = "EffortlessInsight API", Version = "v1" });
@@ -419,6 +421,7 @@ app.UseTenantContext();
 app.UseSubscriptionEnforcement();
 
 app.MapControllers();
+app.MapEffortlessMcp();
 app.MapHealthChecks("/health");
 app.MapNotificationEndpoints();
 app.MapNoticeEndpoints();
