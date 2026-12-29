@@ -114,6 +114,7 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
     });
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddEffortlessMcp();
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new() { Title = "EffortlessInsight API", Version = "v1" });
@@ -422,6 +423,7 @@ app.MapControllers();
 app.MapHealthChecks("/health");
 app.MapNotificationEndpoints();
 app.MapNoticeEndpoints();
+app.MapEffortlessMcp();
 
 // Hangfire Dashboard (protected in production)
 app.UseHangfireDashboard("/hangfire", new DashboardOptions

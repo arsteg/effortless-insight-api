@@ -7,10 +7,12 @@ namespace EffortlessInsight.Api.Middleware;
 public class SecurityHeadersMiddleware
 {
     private readonly RequestDelegate _next;
+    private readonly bool _isDevelopment;
 
-    public SecurityHeadersMiddleware(RequestDelegate next)
+    public SecurityHeadersMiddleware(RequestDelegate next, IHostEnvironment environment)
     {
         _next = next;
+        _isDevelopment = environment.IsDevelopment();
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -30,7 +32,11 @@ public class SecurityHeadersMiddleware
         // Content-Security-Policy: Prevents XSS and data injection attacks
         context.Response.Headers["Content-Security-Policy"] =
             "default-src 'self'; " +
-            "script-src 'self'; " +
+            // The EffortlessMCP tools page (/mcp/tools) builds its list with an inline script. The page exists only
+            // in Development and answers only localhost, so inline scripts are allowed there and nowhere else.
+            (_isDevelopment && context.Request.Path.StartsWithSegments("/mcp/tools")
+                ? "script-src 'self' 'unsafe-inline'; "
+                : "script-src 'self'; ") +
             "style-src 'self' 'unsafe-inline'; " +
             "img-src 'self' data: https:; " +
             "font-src 'self'; " +
