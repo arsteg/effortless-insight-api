@@ -244,20 +244,27 @@ public class PlanService : IPlanService
 
     private async Task<List<SubscriptionPlan>> GetActivePlansAsync()
     {
-        // Try cache first
-        var cached = await _cache.GetStringAsync(PlansCacheKey);
-        if (!string.IsNullOrEmpty(cached))
+        // Try cache first (gracefully handle Redis unavailability)
+        try
         {
-            try
+            var cached = await _cache.GetStringAsync(PlansCacheKey);
+            if (!string.IsNullOrEmpty(cached))
             {
-                var cachedPlans = JsonSerializer.Deserialize<List<SubscriptionPlan>>(cached);
-                if (cachedPlans != null)
-                    return cachedPlans;
+                try
+                {
+                    var cachedPlans = JsonSerializer.Deserialize<List<SubscriptionPlan>>(cached);
+                    if (cachedPlans != null)
+                        return cachedPlans;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to deserialize cached plans");
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to deserialize cached plans");
-            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read plans from cache, falling back to database");
         }
 
         // Fetch from database
@@ -299,6 +306,9 @@ public class PlanService : IPlanService
             ? (int)Math.Round((1 - (plan.PricingAnnually.Value / 12.0) / plan.PricingMonthly.Value) * 100)
             : (int?)null;
 
+        // Use null-coalescing to handle potential deserialization issues from cache
+        var limits = plan.Limits ?? new PlanLimits();
+
         return new PlanDto(
             Id: plan.Id,
             Code: plan.Code,
@@ -316,20 +326,20 @@ public class PlanService : IPlanService
                     : null
             ),
             Limits: new PlanLimitsDto(
-                NoticesPerMonth: plan.Limits.NoticesPerMonth,
-                Users: plan.Limits.Users,
-                StorageGb: plan.Limits.StorageGb,
-                OrganizationsCount: plan.Limits.OrganizationsCount,
-                AdditionalUsersAllowed: plan.Limits.AdditionalUsersAllowed,
-                ApiCalls: plan.Limits.ApiCalls,
-                GstinsAllowed: plan.Limits.GstinsAllowed
+                NoticesPerMonth: limits.NoticesPerMonth,
+                Users: limits.Users,
+                StorageGb: limits.StorageGb,
+                OrganizationsCount: limits.OrganizationsCount,
+                AdditionalUsersAllowed: limits.AdditionalUsersAllowed,
+                ApiCalls: limits.ApiCalls,
+                GstinsAllowed: limits.GstinsAllowed
             ),
-            Features: plan.Features,
+            Features: plan.Features ?? [],
             IsPopular: plan.IsPopular,
             TrialDays: plan.TrialDays,
             ContactSales: plan.ContactSales,
-            AllowedBillingCycles: plan.AllowedBillingCycles,
-            DefaultBillingCycle: plan.DefaultBillingCycle
+            AllowedBillingCycles: plan.AllowedBillingCycles ?? ["annually"],
+            DefaultBillingCycle: plan.DefaultBillingCycle ?? "annually"
         );
     }
 

@@ -95,6 +95,9 @@ public class PlansController : ControllerBase
             ? (int)Math.Round((1 - (plan.PricingAnnually.Value / 12.0) / plan.PricingMonthly.Value) * 100)
             : (int?)null;
 
+        // Use null-coalescing to handle potential deserialization issues from cache
+        var limits = plan.Limits ?? new Data.Entities.Billing.PlanLimits();
+
         return new PlanDto(
             Id: plan.Id,
             Code: plan.Code,
@@ -112,20 +115,20 @@ public class PlansController : ControllerBase
                     : null
             ),
             Limits: new PlanLimitsDto(
-                NoticesPerMonth: plan.Limits.NoticesPerMonth,
-                Users: plan.Limits.Users,
-                StorageGb: plan.Limits.StorageGb,
-                OrganizationsCount: plan.Limits.OrganizationsCount,
-                AdditionalUsersAllowed: plan.Limits.AdditionalUsersAllowed,
-                ApiCalls: plan.Limits.ApiCalls,
-                GstinsAllowed: plan.Limits.GstinsAllowed
+                NoticesPerMonth: limits.NoticesPerMonth,
+                Users: limits.Users,
+                StorageGb: limits.StorageGb,
+                OrganizationsCount: limits.OrganizationsCount,
+                AdditionalUsersAllowed: limits.AdditionalUsersAllowed,
+                ApiCalls: limits.ApiCalls,
+                GstinsAllowed: limits.GstinsAllowed
             ),
-            Features: plan.Features,
+            Features: plan.Features ?? [],
             IsPopular: plan.IsPopular,
             TrialDays: plan.TrialDays,
             ContactSales: plan.ContactSales,
-            AllowedBillingCycles: plan.AllowedBillingCycles,
-            DefaultBillingCycle: plan.DefaultBillingCycle
+            AllowedBillingCycles: plan.AllowedBillingCycles ?? ["annually"],
+            DefaultBillingCycle: plan.DefaultBillingCycle ?? "annually"
         );
     }
 }

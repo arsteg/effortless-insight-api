@@ -28,12 +28,19 @@ public class SystemSettingsService : ISystemSettingsService
 
     public async Task<string?> GetSettingAsync(string key)
     {
-        // Try cache first
+        // Try cache first (gracefully handle Redis unavailability)
         var cacheKey = $"{CachePrefix}{key}";
-        var cached = await _cache.GetStringAsync(cacheKey);
-        if (cached != null)
+        try
         {
-            return cached;
+            var cached = await _cache.GetStringAsync(cacheKey);
+            if (cached != null)
+            {
+                return cached;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read setting {Key} from cache, falling back to database", key);
         }
 
         // Get from database
@@ -46,11 +53,18 @@ public class SystemSettingsService : ISystemSettingsService
             return null;
         }
 
-        // Cache the value
-        await _cache.SetStringAsync(cacheKey, setting.Value, new DistributedCacheEntryOptions
+        // Cache the value (ignore failures)
+        try
         {
-            AbsoluteExpirationRelativeToNow = CacheDuration
-        });
+            await _cache.SetStringAsync(cacheKey, setting.Value, new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = CacheDuration
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to cache setting {Key}", key);
+        }
 
         return setting.Value;
     }
